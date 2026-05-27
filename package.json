@@ -1,0 +1,21 @@
+{
+  "name": "simple_agent",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "ts-node --esm index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@types/node": "^25.9.1",
+    "dotenv": "^17.4.2",
+    "openai": "^6.39.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^6.0.3"
+  }
+}
