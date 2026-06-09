@@ -1,93 +1,40 @@
-export const parsedItemSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    type: {
-      type: "string",
-      enum: ["event", "reminder", "unknown"],
-    },
-    title: {
-      type: ["string", "null"],
-    },
-    description: {
-      type: ["string", "null"],
-    },
-    date: {
-      type: ["string", "null"],
-    },
-    time: {
-      type: ["string", "null"],
-    },
-    timezone: {
-      type: ["string", "null"],
-    },
-    is_all_day: {
-      type: "boolean",
-    },
-    recurrence: {
-      type: ["object", "null"],
-      additionalProperties: false,
-      properties: {
-        frequency: {
-          type: "string",
-          enum: ["daily", "weekly", "monthly", "yearly"],
-        },
-        interval: {
-          type: ["number", "null"],
-        },
-        weekdays: {
-          type: ["array", "null"],
-          items: {
-            type: "string",
-            enum: [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday",
-              "saturday",
-              "sunday",
-            ],
-          },
-        },
-        ordinal: {
-          type: ["number", "null"],
-        },
-        month_day: {
-          type: ["number", "null"],
-        },
-        until: {
-          type: ["string", "null"],
-        },
-      },
-      required: [
-        "frequency",
-        "interval",
-        "weekdays",
-        "ordinal",
-        "month_day",
-        "until",
-      ],
-    },
-    confidence: {
-      type: "number",
-      minimum: 0,
-      maximum: 1,
-    },
-    clarification_question: {
-      type: ["string", "null"],
-    },
-  },
-  required: [
-    "type",
-    "title",
-    "description",
-    "date",
-    "time",
-    "timezone",
-    "is_all_day",
-    "recurrence",
-    "confidence",
-    "clarification_question",
-  ],
-};
+import { z } from "zod";
+
+const weekdaySchema = z.enum([
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
+
+const recurrenceSchema = z
+  .object({
+    frequency: z.enum(["daily", "weekly", "monthly", "yearly"]),
+    interval: z.number().nullable(),
+    weekdays: z.array(weekdaySchema).nullable(),
+    ordinal: z.number().nullable(),
+    month_day: z.number().nullable(),
+    until: z.string().nullable(),
+  })
+  .strict();
+
+export const parsedItemSchema = z
+  .object({
+    type: z.enum(["event", "reminder", "unknown"]),
+    title: z.string().nullable(),
+    description: z.string().nullable(),
+    date: z.string().nullable(),
+    time: z.string().nullable(),
+    timezone: z.string().nullable(),
+    is_all_day: z.boolean(),
+    recurrence: recurrenceSchema.nullable(),
+    confidence: z.number().min(0).max(1),
+    clarification_question: z.string().nullable(),
+    language: z.enum(["ru", "uk", "en"]),
+  })
+  .strict();
+
+export type ParsedItem = z.infer<typeof parsedItemSchema>;

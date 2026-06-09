@@ -1,106 +1,91 @@
 import dotenv from "dotenv";
-import OpenAI from "openai";
-import { clearLine, createInterface, cursorTo } from "node:readline";
+import { ChatOpenAI } from "@langchain/openai";
+import {
+  AIMessage,
+  HumanMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
+
+import { createAgent, toolStrategy } from "langchain";
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+
+import { createInterface } from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
 
-import type { AgentState, ContextMessage, ParsedItem } from "./types.ts";
+import { State, type SupportedLanguage } from "./state.ts";
+import type { ContextMessage, ParsedItem } from "./types.ts";
 import { parsedItemSchema } from "./schema.ts";
 import { buildSystemPrompt } from "./content/buildSystemPromt.ts";
-import { buildWeekdayDateHints } from "./utils.ts";
+import { withSpinner } from "./utils.ts";
 dotenv.config();
 
-const client = new OpenAI({
+const model = new ChatOpenAI({
   apiKey: process.env.OPENAI_API_KEY,
+  model: "gpt-5.4-mini",
 });
 
-async function parseText(text: string, state: AgentState): Promise<ParsedItem> {
-  const content = await requestParsedItem(
-    buildWeekdayDateHints(text) ?? text,
-    state.context,
-  );
+const parseItemAgent = createAgent({
+  model,
+  systemPrompt: buildSystemPrompt(),
 
-  return JSON.parse(content) as ParsedItem;
-}
+  responseFormat: toolStrategy(parsedItemSchema),
+});
 
-function addContextMessage(state: AgentState, message: ContextMessage): void {
-  state.context.push(message);
-
-  if (state.context.length > 10) {
-    state.context.shift();
-  }
-}
-
-function clearContext(state: AgentState): void {
-  state.context = [];
-}
-
-function isIntentResolved(result: ParsedItem): boolean {
-  return result.type !== "unknown" && result.clarification_question === null;
-}
-
-async function withSpinner<T>(
-  message: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  const frames = ["-", "\\", "|", "/"];
-  let index = 0;
-
-  const interval = setInterval(() => {
-    cursorTo(output, 0);
-    output.write(`${message} ${frames[index]}`);
-    index = (index + 1) % frames.length;
-  }, 100);
-
-  try {
-    return await action();
-  } finally {
-    clearInterval(interval);
-    cursorTo(output, 0);
-    clearLine(output, 0);
-  }
-}
-
-async function requestParsedItem(
+async function requestParsedItemWithAgent(
   userContent: string,
   context: ContextMessage[],
-): Promise<string> {
-  const response = await client.chat.completions.create({
-    model: "gpt-5.4-mini",
+  language: SupportedLanguage | null,
+): Promise<ParsedItem> {
+  const languageInstruction = language
+    ? `Язык текущего intent: ${language}. Все уточняющие вопросы задавай на этом языке.`
+    : `Язык текущего intent еще не зафиксирован. Определи language по текущему сообщению пользователя.`;
 
+  const response = await parseItemAgent.invoke({
     messages: [
-      {
-        role: "system",
-        content: buildSystemPrompt(),
-      },
-      ...context,
-      {
-        role: "user",
-        content: userContent,
-      },
+      new SystemMessage(languageInstruction),
+      ...context.map((message) =>
+        message.role === "user"
+          ? new HumanMessage(message.content)
+          : new AIMessage(message.content),
+      ),
+      new HumanMessage(userContent),
     ],
-    response_format: {
-      type: "json_schema",
-      json_schema: {
-        name: "parsed_item",
-        strict: true,
-        schema: parsedItemSchema,
-      },
-    },
   });
 
-  const content = response.choices[0]?.message?.content;
-
-  if (!content) {
+  if (!response.structuredResponse) {
     console.log({ response });
-    throw new Error(`Empty model response`);
+    throw new Error("Empty agent structured response");
   }
 
-  return content;
+  return response.structuredResponse;
 }
+
+const GraphState = Annotation.Root({
+  userContent: Annotation<string>(),
+  context: Annotation<ContextMessage[]>(),
+  language: Annotation<SupportedLanguage | null>(),
+  result: Annotation<ParsedItem | null>(),
+});
+
+async function parseInputNode(state: typeof GraphState.State) {
+  const result = await requestParsedItemWithAgent(
+    state.userContent,
+    state.context,
+    state.language,
+  );
+
+  return { result };
+}
+
+const parseGraph = new StateGraph(GraphState)
+  .addNode("parse_input", parseInputNode)
+  .addEdge(START, "parse_input")
+  .addEdge("parse_input", END)
+  .compile();
 
 async function run() {
   const rl = createInterface({ input, output, prompt: "> " });
-  const state: AgentState = { context: [] };
+  const state = new State();
 
   console.log("Введите сообщение для парсинга. Для выхода: exit или quit.");
   rl.prompt();
@@ -117,26 +102,42 @@ async function run() {
     }
 
     try {
-      const result = await withSpinner("Модель думает", () =>
-        parseText(text, state),
+      const { result } = await withSpinner(
+        "Модель думает",
+        () =>
+          parseGraph.invoke({
+            userContent: text,
+            context: state.context,
+            language: state.getLang(),
+            result: null,
+          }),
+        output,
       );
 
+      if (!result) {
+        throw new Error("Empty graph result");
+      }
+
       if (result.clarification_question) {
-        addContextMessage(state, { role: "user", content: text });
-        addContextMessage(state, {
+        state.addMessage({ role: "user", content: text });
+        state.addMessage({
           role: "assistant",
           content: result.clarification_question,
         });
+        state.addLang(result.language);
         console.log(result.clarification_question);
-      } else if (isIntentResolved(result)) {
-        clearContext(state);
+      } else if (
+        result.type !== "unknown" &&
+        result.clarification_question === null
+      ) {
+        state.clear();
         console.log(result);
       }
     } catch (error) {
       console.error("Не удалось распарсить сообщение:");
       console.error(error instanceof Error ? error.message : error);
       console.error(error);
-      clearContext(state);
+      state.clear();
     }
 
     rl.prompt();

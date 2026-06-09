@@ -1,43 +1,7 @@
+import { clearLine, cursorTo } from "node:readline";
+
 const DEFAULT_TIMEZONE = "Europe/Kiev";
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
-
-const WEEKDAYS = [
-  {
-    name: "воскресенье",
-    day: 0,
-    terms: ["воскресенье", "воскресенья", "воскресеньям"],
-  },
-  {
-    name: "понедельник",
-    day: 1,
-    terms: ["понедельник", "понедельникам"],
-  },
-  {
-    name: "вторник",
-    day: 2,
-    terms: ["вторник", "вторникам"],
-  },
-  {
-    name: "среда",
-    day: 3,
-    terms: ["среда", "среду", "средам", "среды"],
-  },
-  {
-    name: "четверг",
-    day: 4,
-    terms: ["четверг", "четвергам"],
-  },
-  {
-    name: "пятница",
-    day: 5,
-    terms: ["пятница", "пятницу", "пятницам", "пятницы"],
-  },
-  {
-    name: "суббота",
-    day: 6,
-    terms: ["суббота", "субботу", "субботам", "субботы"],
-  },
-];
 
 function formatDate(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -48,19 +12,6 @@ function formatDate(date: Date, timeZone: string): string {
   }).format(date);
 }
 
-function parseDate(date: string): Date {
-  return new Date(`${date}T00:00:00Z`);
-}
-
-function getNearestWeekdayDate(currentDate: string, day: number): string {
-  const date = parseDate(currentDate);
-  const daysUntilWeekday = (day - date.getUTCDay() + 7) % 7;
-  return formatDate(
-    new Date(date.getTime() + daysUntilWeekday * DAY_IN_MS),
-    "UTC",
-  );
-}
-
 export function getDateContext(timeZone = DEFAULT_TIMEZONE) {
   return {
     timeZone,
@@ -69,26 +20,25 @@ export function getDateContext(timeZone = DEFAULT_TIMEZONE) {
   };
 }
 
-export function buildWeekdayDateHints(text: string): string | null {
-  const lowerText = text.toLowerCase();
-  const { currentDate } = getDateContext();
-  const hints = WEEKDAYS.filter((weekday) =>
-    weekday.terms.some((term) => lowerText.includes(term)),
-  ).map(
-    (weekday) =>
-      `- ближайшее ${weekday.name}: ${getNearestWeekdayDate(
-        currentDate,
-        weekday.day,
-      )}`,
-  );
+export async function withSpinner<T>(
+  message: string,
+  action: () => Promise<T>,
+  output: NodeJS.WritableStream,
+): Promise<T> {
+  const frames = ["-", "\\", "|", "/"];
+  let index = 0;
 
-  if (hints.length === 0) {
-    return null;
+  const interval = setInterval(() => {
+    cursorTo(output, 0);
+    output.write(`${message} ${frames[index]}`);
+    index = (index + 1) % frames.length;
+  }, 100);
+
+  try {
+    return await action();
+  } finally {
+    clearInterval(interval);
+    cursorTo(output, 0);
+    clearLine(output, 0);
   }
-
-  return `Календарный контекст для текущего сообщения:
-${hints.join("\n")}
-
-Сообщение пользователя:
-${JSON.stringify(text)}`;
 }
